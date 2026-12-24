@@ -8,6 +8,10 @@ pub enum Mode {
     Preview(isize),
     /// `/s`: run full screen.
     Run,
+    /// `/w`: watch for the mouse resting in the hot corner.
+    Watch,
+    /// `/x`: for the uninstaller. Take away what starts at sign in.
+    Forget,
 }
 
 pub fn parse(args: &[String]) -> Result<Mode, String> {
@@ -26,6 +30,8 @@ pub fn parse(args: &[String]) -> Result<Mode, String> {
     match switch {
         "/c" => Ok(Mode::Settings),
         "/s" => Ok(Mode::Run),
+        "/w" => Ok(Mode::Watch),
+        "/x" => Ok(Mode::Forget),
         "/p" => value
             .and_then(|v| v.parse().ok())
             .map(Mode::Preview)
@@ -50,6 +56,8 @@ mod tests {
         assert_eq!(parse_all(&["/c"]), Ok(Mode::Settings));
         assert_eq!(parse_all(&["/C:132456"]), Ok(Mode::Settings));
         assert_eq!(parse_all(&["/S"]), Ok(Mode::Run));
+        assert_eq!(parse_all(&["/w"]), Ok(Mode::Watch));
+        assert_eq!(parse_all(&["/x"]), Ok(Mode::Forget));
         assert_eq!(parse_all(&["/p", "4242"]), Ok(Mode::Preview(4242)));
         assert_eq!(parse_all(&["/p:4242"]), Ok(Mode::Preview(4242)));
     }

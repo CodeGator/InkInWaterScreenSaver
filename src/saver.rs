@@ -1,7 +1,8 @@
 //! The screen saver windows: one per monitor, or one inside the preview box.
 
 use crate::gpu::{Gpu, pick_format};
-use crate::options::Options;
+use crate::host;
+use crate::options::{Options, QUALITIES};
 use crate::sim::{STEP, Tank};
 use crate::win::{error_box, instance, wide};
 use raw_window_handle::{
@@ -102,17 +103,17 @@ impl Display {
     }
 
     /// Moves the water on a step and draws it. Returns false when there was nothing to draw on.
-    fn draw(&mut self, gpu: &Gpu) -> bool {
+    fn draw(&mut self, gpu: &Gpu, seconds: f32, brightness: f64) -> bool {
         use wgpu::CurrentSurfaceTexture::*;
         // SAFETY: A handle that is stale or null only makes the call fail.
         if unsafe { IsWindow(self.window) } == 0 {
             return false;
         }
-        self.tank.step(gpu);
+        self.tank.step(gpu, seconds);
         match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => {
                 let view = frame.texture.create_view(&Default::default());
-                self.tank.draw(gpu, &view);
+                self.tank.draw(gpu, &view, brightness);
                 gpu.queue.present(frame);
                 true
             }
@@ -149,6 +150,12 @@ pub fn run(options: &Options) -> Result<(), String> {
         return Err("No monitor was found.".to_string());
     }
     let gpu = Gpu::new()?;
+    // Starting on the battery, simulate coarsely too. The grids then stay as they are, since
+    // changing them would empty the tanks.
+    let mut options = options.clone();
+    if options.battery_saver && host::on_battery() {
+        options.quality = QUALITIES[0].name.to_string();
+    }
 
     let mut displays = Vec::new();
     for (index, &bounds) in monitors.iter().enumerate() {
@@ -158,7 +165,7 @@ pub fn run(options: &Options) -> Result<(), String> {
             bounds,
             null_mut(),
         )?;
-        displays.push(Display::new(&gpu, options, window, index)?);
+        displays.push(Display::new(&gpu, &options, window, index)?);
     }
     for display in &displays {
         // SAFETY: A handle that is stale or null only makes the call fail.
@@ -167,7 +174,7 @@ pub fn run(options: &Options) -> Result<(), String> {
     if let Some(display) = displays.first() {
         take_focus(display.window);
     }
-    play(&gpu, displays)
+    play(&gpu, displays, options.battery_saver)
 }
 
 /// Brings a window to the front and gives it the keyboard. Windows refuses
@@ -201,7 +208,7 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
     // SAFETY: The window is our own, and the value is a flag, not a pointer.
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 1) };
     let display = Display::new(&gpu, options, window, 0)?;
-    let played = play(&gpu, vec![display]);
+    let played = play(&gpu, vec![display], false);
     // The preview box can go at any moment, and failing to draw in it as it
     // goes is no fault.
     // SAFETY: A handle that is stale or null only makes the call fail.
@@ -214,8 +221,16 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
 /// How often to look at which keys are down.
 const KEY_CHECK: Duration = Duration::from_millis(50);
 
-/// Animates until asked to quit, or until the graphics device fails.
-fn play(gpu: &Gpu, mut displays: Vec<Display>) -> Result<(), String> {
+/// How bright the ink is on a battery.
+const BATTERY_DIM: f64 = 0.65;
+/// How often to look at the power again.
+const POWER_CHECK: Duration = Duration::from_secs(10);
+
+/// Animates until asked to quit, or until the graphics device fails. With `saving`, it is dimmer
+/// and does half the work while the computer is on its battery.
+fn play(gpu: &Gpu, mut displays: Vec<Display>, saving: bool) -> Result<(), String> {
+    let mut checked: Option<Instant> = None;
+    let mut on_battery = false;
     let mut message = MSG::default();
     let interactive = displays
         .first()
@@ -229,9 +244,8 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>) -> Result<(), String> {
         [false; 255]
     };
     let mut looked = Instant::now();
-    // The water moves a fixed amount each step, so the steps are paced, whatever the monitors'
+    // The water moves a set amount each step, so the steps are paced, whatever the monitors'
     // refresh rates.
-    let step = Duration::from_secs_f32(STEP);
     let mut next = Instant::now();
     'running: loop {
         // SAFETY: `message` is a local, filled before it is used.
@@ -266,14 +280,24 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>) -> Result<(), String> {
         if STOP.load(Ordering::Relaxed) {
             break;
         }
+        if saving && checked.is_none_or(|at| at.elapsed() >= POWER_CHECK) {
+            checked = Some(Instant::now());
+            on_battery = host::on_battery();
+        }
+        // Half as many steps, each twice as long, so the ink moves as fast as ever.
+        let (seconds, brightness) = if on_battery {
+            (2.0 * STEP, BATTERY_DIM)
+        } else {
+            (STEP, 1.0)
+        };
         let mut drawn = false;
         for display in &mut displays {
-            drawn |= display.draw(gpu);
+            drawn |= display.draw(gpu, seconds, brightness);
         }
         if !drawn {
             std::thread::sleep(Duration::from_millis(50));
         }
-        next = (next + step).max(Instant::now());
+        next = (next + Duration::from_secs_f32(seconds)).max(Instant::now());
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
     }
     // Give the desktop back before spending any time cleaning up.

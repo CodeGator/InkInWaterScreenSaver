@@ -4,6 +4,8 @@
 mod about;
 mod args;
 mod gpu;
+mod host;
+mod hotspot;
 mod ink;
 mod options;
 mod saver;
@@ -47,6 +49,9 @@ fn main() {
     match mode {
         Mode::Settings => settings::show(&options),
         Mode::Run => saver::report(saver::run(&options)),
+        Mode::Watch => hotspot::watch(),
+        // No one to tell, and nothing should hold up an uninstall.
+        Mode::Forget => drop(hotspot::forget()),
         Mode::Preview(parent) => saver::report(saver::preview(&options, parent as _)),
     }
 }

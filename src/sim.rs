@@ -17,6 +17,12 @@ struct Pipelines {
     correct_dye: wgpu::ComputePipeline,
 }
 
+const DIMMED: wgpu::BlendComponent = wgpu::BlendComponent {
+    src_factor: wgpu::BlendFactor::Constant,
+    dst_factor: wgpu::BlendFactor::Zero,
+    operation: wgpu::BlendOperation::Add,
+};
+
 /// One tank of water. Each monitor gets its own.
 pub struct Tank {
     pipes: Pipelines,
@@ -108,7 +114,15 @@ impl Tank {
                 module: &render,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(target.into())],
+                // Scales what the shader writes by the brightness given when drawing.
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target,
+                    blend: Some(wgpu::BlendState {
+                        color: DIMMED,
+                        alpha: wgpu::BlendComponent::REPLACE,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
@@ -148,9 +162,9 @@ impl Tank {
         }
     }
 
-    /// Advance the water by one fixed time step.
-    pub fn step(&mut self, gpu: &Gpu) {
-        let globals = self.inkwell.step(STEP, self.aspect);
+    /// Advance the water by `seconds`, normally `STEP`.
+    pub fn step(&mut self, gpu: &Gpu, seconds: f32) {
+        let globals = self.inkwell.step(seconds, self.aspect);
         gpu.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
@@ -235,7 +249,8 @@ impl Tank {
         self.dye.swap(0, 2);
     }
 
-    pub fn draw(&self, gpu: &Gpu, target: &wgpu::TextureView) {
+    /// Draws the ink at a brightness from 0 to 1.
+    pub fn draw(&self, gpu: &Gpu, target: &wgpu::TextureView, brightness: f64) {
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.draw.get_bind_group_layout(0),
@@ -269,6 +284,12 @@ impl Tank {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.draw);
+            pass.set_blend_constant(wgpu::Color {
+                r: brightness,
+                g: brightness,
+                b: brightness,
+                a: 1.0,
+            });
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }

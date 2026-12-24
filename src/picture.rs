@@ -9,11 +9,11 @@ const WIDTH: u32 = 1720;
 const HEIGHT: u32 = 720;
 const SECONDS: f32 = 20.0;
 
-fn picture(gpu: &Gpu, options: &Options) -> Vec<u8> {
+fn picture(gpu: &Gpu, options: &Options, step: f32, brightness: f64) -> Vec<u8> {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut tank = Tank::new(gpu, options, (WIDTH, HEIGHT), format, 7);
-    for i in 0..(SECONDS / STEP) as u32 {
-        tank.step(gpu);
+    for i in 0..(SECONDS / step) as u32 {
+        tank.step(gpu, step);
         if i % 60 == 59 {
             gpu.device
                 .poll(wgpu::PollType::wait_indefinitely())
@@ -37,7 +37,7 @@ fn picture(gpu: &Gpu, options: &Options) -> Vec<u8> {
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    tank.draw(gpu, &target.create_view(&Default::default()));
+    tank.draw(gpu, &target.create_view(&Default::default()), brightness);
 
     let row = (WIDTH * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -77,12 +77,14 @@ fn picture(gpu: &Gpu, options: &Options) -> Vec<u8> {
 #[ignore = "needs a graphics card, and is for looking at"]
 fn every_quality_draws_ink() {
     let gpu = Gpu::new().unwrap();
-    for quality in &QUALITIES {
+    let plugged = QUALITIES.iter().map(|q| (q, q.name, STEP, 1.0));
+    let battery = (&QUALITIES[0], "Battery", 2.0 * STEP, 0.65);
+    for (quality, name, step, brightness) in plugged.chain([battery]) {
         let options = Options {
             quality: quality.name.to_string(),
             ..Options::default()
         };
-        let pixels = picture(&gpu, &options);
+        let pixels = picture(&gpu, &options, step, brightness);
         gpu.check().unwrap();
         // Clear water is nearly black.
         let inked = pixels
@@ -91,14 +93,13 @@ fn every_quality_draws_ink() {
             .count();
         assert!(
             inked > (WIDTH * HEIGHT / 50) as usize,
-            "{} drew {inked}",
-            quality.name
+            "{name} drew {inked}"
         );
 
         let path = format!(
             "{}/target/picture-{}.png",
             env!("CARGO_MANIFEST_DIR"),
-            quality.name.to_lowercase()
+            name.to_lowercase()
         );
         let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
         let mut png = png::Encoder::new(file, WIDTH, HEIGHT);

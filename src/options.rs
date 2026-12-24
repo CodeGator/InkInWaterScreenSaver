@@ -62,6 +62,33 @@ pub const TURNS: [(&str, u32); 4] = [
 
 pub const SWIRLS: std::ops::RangeInclusive<i32> = 1..=5;
 
+pub const HOT_SECONDS: std::ops::RangeInclusive<i32> = 1..=10;
+
+/// The corners that can start the screen saver, with their names.
+pub const CORNERS: [(&str, Corner); 5] = [
+    ("Off", Corner::Off),
+    ("Top left", Corner::TopLeft),
+    ("Top right", Corner::TopRight),
+    ("Bottom left", Corner::BottomLeft),
+    ("Bottom right", Corner::BottomRight),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Corner {
+    Off,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+fn corner_named(name: &str) -> Corner {
+    CORNERS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(Corner::Off, |&(_, corner)| corner)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Options {
@@ -73,6 +100,18 @@ pub struct Options {
     pub turn_seconds: u32,
     /// From calm to lively.
     pub swirl: i32,
+    /// One of the names in `CORNERS`.
+    pub hot_corner: String,
+    /// How long the mouse rests in the corner before the saver starts.
+    pub hot_seconds: i32,
+    /// One of the names in `CORNERS`: while the mouse rests here, the screen saver does not start.
+    pub block_corner: String,
+    /// Whether the hot corner leaves things alone while a program is full screen, a presentation
+    /// is on, or Windows has notifications turned off.
+    pub spare_busy: bool,
+    /// Whether the screen saver is dimmer, and does less work, while the computer runs on its
+    /// battery.
+    pub battery_saver: bool,
 }
 
 impl Default for Options {
@@ -82,6 +121,11 @@ impl Default for Options {
             colors: PALETTES[0].to_string(),
             turn_seconds: 150,
             swirl: 3,
+            hot_corner: "Off".to_string(),
+            hot_seconds: 3,
+            block_corner: "Off".to_string(),
+            spare_busy: true,
+            battery_saver: true,
         }
     }
 }
@@ -107,11 +151,27 @@ impl Options {
         take(&map, "Colors", &mut options.colors);
         take(&map, "TurnSeconds", &mut options.turn_seconds);
         take(&map, "Swirl", &mut options.swirl);
+        take(&map, "HotCorner", &mut options.hot_corner);
+        take(&map, "HotSeconds", &mut options.hot_seconds);
+        take(&map, "BlockCorner", &mut options.block_corner);
+        take(&map, "SpareBusy", &mut options.spare_busy);
+        take(&map, "BatterySaver", &mut options.battery_saver);
+        options.hot_seconds = options
+            .hot_seconds
+            .clamp(*HOT_SECONDS.start(), *HOT_SECONDS.end());
         options.swirl = options.swirl.clamp(*SWIRLS.start(), *SWIRLS.end());
         if !TURNS.iter().any(|&(_, s)| s == options.turn_seconds) {
             options.turn_seconds = Self::default().turn_seconds;
         }
         options
+    }
+
+    pub fn corner(&self) -> Corner {
+        corner_named(&self.hot_corner)
+    }
+
+    pub fn blocking_corner(&self) -> Corner {
+        corner_named(&self.block_corner)
     }
 
     pub fn quality(&self) -> &'static Quality {
@@ -229,8 +289,15 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let json = r#"{"Quality":"Low","Colors":"Lagoon","TurnSeconds":300,"Swirl":5}"#;
+        let json = concat!(
+            r#"{"Quality":"Low","Colors":"Lagoon","TurnSeconds":300,"Swirl":5,"#,
+            r#""HotCorner":"Top right","HotSeconds":4,"BlockCorner":"Bottom left","#,
+            r#""SpareBusy":false,"BatterySaver":false}"#
+        );
         let options = Options::from_json(json);
+        assert_eq!(options.corner(), Corner::TopRight);
+        assert_eq!(options.blocking_corner(), Corner::BottomLeft);
+        assert!(!options.spare_busy && !options.battery_saver);
         assert_eq!(options.quality().name, "Low");
         assert_eq!(options.palette(), Some(1));
         assert_eq!(options.turn_name(), "5 minutes");
