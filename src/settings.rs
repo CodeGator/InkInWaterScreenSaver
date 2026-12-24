@@ -1,0 +1,438 @@
+//! The settings dialog, and the helpers it shares with the About window.
+
+use crate::about;
+use crate::options::{Options, PALETTES, QUALITIES, SWIRLS, TURNS};
+use crate::win::{TITLE, error_box_over, instance, wide};
+use std::cell::RefCell;
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::UI::Controls::*;
+use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+const CLASS: &str = "InkInWaterScreenSaver_Dialog";
+
+const ID_OK: i32 = IDOK;
+const ID_CANCEL: i32 = IDCANCEL;
+const ID_ABOUT: i32 = 100;
+const ID_QUALITY: i32 = 101;
+const ID_PALETTE: i32 = 102;
+const ID_TURN: i32 = 103;
+const ID_SWIRL: i32 = 104;
+const ID_SWIRL_LABEL: i32 = 105;
+
+// Trackbar messages, which windows-sys does not define.
+const TBM_GETPOS: u32 = WM_USER;
+const TBM_SETPOS: u32 = WM_USER + 5;
+const TBM_SETRANGEMIN: u32 = WM_USER + 7;
+const TBM_SETRANGEMAX: u32 = WM_USER + 8;
+const TBM_SETTICFREQ: u32 = WM_USER + 20;
+
+thread_local! {
+    static FONT: RefCell<HFONT> = const { RefCell::new(null_mut()) };
+}
+
+/// Scales a 96 DPI measurement to the system DPI.
+pub(crate) fn scale(value: i32) -> i32 {
+    // SAFETY: Takes no pointers.
+    value * unsafe { GetDpiForSystem() } as i32 / 96
+}
+
+pub(crate) fn make_font(points: f32, weight: u32) -> HFONT {
+    let face = wide("Segoe UI");
+    // SAFETY: The strings are NUL terminated and outlive the call.
+    unsafe {
+        CreateFontW(
+            -((points * GetDpiForSystem() as f32 / 72.0).round() as i32),
+            0,
+            0,
+            0,
+            weight as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            OUT_DEFAULT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32,
+            CLEARTYPE_QUALITY as u32,
+            0,
+            face.as_ptr(),
+        )
+    }
+}
+
+pub(crate) fn child(
+    parent: HWND,
+    class: &str,
+    text: &str,
+    style: u32,
+    id: i32,
+    [x, y, width, height]: [i32; 4],
+) -> HWND {
+    let (class, text) = (wide(class), wide(text));
+    // SAFETY: The strings are NUL terminated and outlive the call. The font lasts as long as the
+    // controls that use it.
+    unsafe {
+        let window = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            text.as_ptr(),
+            WS_CHILD | WS_VISIBLE | style,
+            scale(x),
+            scale(y),
+            scale(width),
+            scale(height),
+            parent,
+            id as usize as HMENU,
+            instance(),
+            null(),
+        );
+        let font = FONT.with(|font| *font.borrow());
+        SendMessageW(window, WM_SETFONT, font as WPARAM, 1);
+        window
+    }
+}
+
+/// A standard Windows push button.
+fn button(parent: HWND, text: &str, style: u32, id: i32, bounds: [i32; 4]) {
+    child(parent, "BUTTON", text, WS_TABSTOP | style, id, bounds);
+}
+
+fn trackbar(
+    parent: HWND,
+    id: i32,
+    range: std::ops::RangeInclusive<i32>,
+    tick: i32,
+    value: i32,
+    bounds: [i32; 4],
+) -> HWND {
+    let bar = child(
+        parent,
+        "msctls_trackbar32",
+        "",
+        WS_TABSTOP | TBS_AUTOTICKS,
+        id,
+        bounds,
+    );
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
+    unsafe {
+        SendMessageW(bar, TBM_SETRANGEMIN, 0, *range.start() as LPARAM);
+        SendMessageW(bar, TBM_SETRANGEMAX, 1, *range.end() as LPARAM);
+        SendMessageW(bar, TBM_SETTICFREQ, tick as WPARAM, 0);
+        SendMessageW(bar, TBM_SETPOS, 1, value as LPARAM);
+    }
+    bar
+}
+
+fn combo(parent: HWND, id: i32, items: &[&str], selected: &str, bounds: [i32; 4]) -> HWND {
+    let combo = child(
+        parent,
+        "COMBOBOX",
+        "",
+        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
+        id,
+        bounds,
+    );
+    for item in items {
+        let text = wide(item);
+        // SAFETY: The pointer in lparam is to a NUL terminated string that outlives the call, which
+        // copies it.
+        unsafe { SendMessageW(combo, CB_ADDSTRING, 0, text.as_ptr() as LPARAM) };
+    }
+    if let Some(index) = items.iter().position(|item| *item == selected) {
+        // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+        // pointer.
+        unsafe { SendMessageW(combo, CB_SETCURSEL, index, 0) };
+    }
+    combo
+}
+
+fn tooltip(parent: HWND, control: HWND, text: &str) {
+    let class = wide("tooltips_class32");
+    let mut text = wide(text);
+    // SAFETY: `info` and `text` outlive the calls, and the tooltip copies the text.
+    unsafe {
+        let tip = CreateWindowExW(
+            WS_EX_TOPMOST,
+            class.as_ptr(),
+            null(),
+            WS_POPUP | TTS_ALWAYSTIP,
+            0,
+            0,
+            0,
+            0,
+            parent,
+            null_mut(),
+            instance(),
+            null(),
+        );
+        let info = TTTOOLINFOW {
+            cbSize: size_of::<TTTOOLINFOW>() as u32,
+            uFlags: TTF_IDISHWND | TTF_SUBCLASS,
+            hwnd: parent,
+            uId: control as usize,
+            lpszText: text.as_mut_ptr(),
+            ..Default::default()
+        };
+        SendMessageW(tip, TTM_ADDTOOLW, 0, &info as *const _ as LPARAM);
+    }
+}
+
+fn set_text(dialog: HWND, id: i32, text: &str) {
+    let text = wide(text);
+    // SAFETY: A handle that is stale or null only makes the call fail. The strings are NUL
+    // terminated and outlive the call.
+    unsafe { SetDlgItemTextW(dialog, id, text.as_ptr()) };
+}
+
+fn position(dialog: HWND, id: i32) -> i32 {
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
+    unsafe { SendDlgItemMessageW(dialog, id, TBM_GETPOS, 0, 0) as i32 }
+}
+
+fn selection(dialog: HWND, id: i32) -> usize {
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
+    unsafe { SendDlgItemMessageW(dialog, id, CB_GETCURSEL, 0, 0) as usize }
+}
+
+/// Creates a fixed size dialog, centered over its owner or the screen.
+pub(crate) fn dialog(
+    title: &str,
+    owner: HWND,
+    width: i32,
+    height: i32,
+    procedure: WNDPROC,
+) -> HWND {
+    // One class for each kind of dialog, as a class has one window procedure.
+    let kind = procedure.map_or(0, |p| p as usize);
+    let (class, title) = (wide(&format!("{CLASS}{kind:x}")), wide(title));
+    let style = WS_CAPTION | WS_SYSMENU;
+    // SAFETY: `registration`, the strings and the rectangles outlive the calls that use them, and
+    // the procedure has the signature Windows expects.
+    unsafe {
+        let registration = WNDCLASSW {
+            lpfnWndProc: procedure,
+            hInstance: instance(),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hbrBackground: (COLOR_BTNFACE + 1) as usize as HBRUSH,
+            lpszClassName: class.as_ptr(),
+            ..Default::default()
+        };
+        // Fails harmlessly when the class is already registered.
+        RegisterClassW(&registration);
+
+        let mut frame = RECT {
+            right: scale(width),
+            bottom: scale(height),
+            ..Default::default()
+        };
+        AdjustWindowRectEx(&mut frame, style, FALSE, 0);
+        let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+
+        let mut area = RECT {
+            right: GetSystemMetrics(SM_CXSCREEN),
+            bottom: GetSystemMetrics(SM_CYSCREEN),
+            ..Default::default()
+        };
+        if !owner.is_null() {
+            GetWindowRect(owner, &mut area);
+        }
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title.as_ptr(),
+            style,
+            (area.left + area.right - width) / 2,
+            (area.top + area.bottom - height) / 2,
+            width,
+            height,
+            owner,
+            null_mut(),
+            instance(),
+            null(),
+        )
+    }
+}
+
+/// For a dialog's `WM_NCDESTROY`. A dialog destroyed by a message that another
+/// program sent leaves `run_dialog` waiting, so this gives it one to wake on.
+///
+/// # Safety
+///
+/// The arguments must be the ones Windows gave the dialog's procedure.
+pub(crate) unsafe fn dialog_gone(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // SAFETY: The caller passes what Windows gave its window procedure.
+    unsafe {
+        PostMessageW(null_mut(), WM_NULL, 0, 0);
+        DefWindowProcW(window, message, wparam, lparam)
+    }
+}
+
+/// Handles messages until the dialog is destroyed.
+pub(crate) fn run_dialog(window: HWND) {
+    // SAFETY: `message` is a local, filled before it is used.
+    unsafe {
+        ShowWindow(window, SW_SHOW);
+        let mut message = MSG::default();
+        while IsWindow(window) != 0 && GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+            if IsDialogMessageW(window, &message) == 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+    }
+}
+
+fn update_labels(dialog: HWND) {
+    let swirl = position(dialog, ID_SWIRL);
+    set_text(dialog, ID_SWIRL_LABEL, &format!("Swirl: {swirl}"));
+    // There is nothing to change to while one set of colors is kept.
+    let rotating = selection(dialog, ID_PALETTE) == 0;
+    // SAFETY: A handle that is stale or null only makes the call fail.
+    unsafe { EnableWindow(GetDlgItem(dialog, ID_TURN), i32::from(rotating)) };
+}
+
+pub fn show(options: &Options) {
+    let controls = INITCOMMONCONTROLSEX {
+        dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+        dwICC: ICC_BAR_CLASSES | ICC_LINK_CLASS | ICC_STANDARD_CLASSES,
+    };
+    // SAFETY: `controls` outlives the call.
+    unsafe { InitCommonControlsEx(&controls) };
+    FONT.with(|font| *font.borrow_mut() = make_font(9.75, FW_NORMAL));
+
+    let title = format!("{TITLE} Settings");
+    let window = dialog(&title, null_mut(), 304, 318, Some(settings_proc));
+
+    child(window, "STATIC", "Quality:", 0, -1, [12, 9, 280, 23]);
+    let qualities: Vec<&str> = QUALITIES.iter().map(|q| q.name).collect();
+    let quality = combo(
+        window,
+        ID_QUALITY,
+        &qualities,
+        &options.quality,
+        [14, 33, 278, 200],
+    );
+    tooltip(
+        window,
+        quality,
+        "Choose a lower one if the ink stutters or the computer runs hot",
+    );
+
+    child(window, "STATIC", "Colors:", 0, -1, [12, 69, 280, 23]);
+    let palette = combo(
+        window,
+        ID_PALETTE,
+        &PALETTES,
+        &options.colors,
+        [14, 93, 278, 200],
+    );
+    tooltip(window, palette, "What color should the ink be?");
+
+    child(
+        window,
+        "STATIC",
+        "Change colors every:",
+        0,
+        -1,
+        [12, 129, 280, 23],
+    );
+    let turns: Vec<&str> = TURNS.iter().map(|&(name, _)| name).collect();
+    combo(
+        window,
+        ID_TURN,
+        &turns,
+        options.turn_name(),
+        [14, 153, 278, 200],
+    );
+
+    child(window, "STATIC", "", 0, ID_SWIRL_LABEL, [12, 191, 280, 23]);
+    let swirl = trackbar(
+        window,
+        ID_SWIRL,
+        SWIRLS,
+        1,
+        options.swirl,
+        [12, 215, 280, 45],
+    );
+    tooltip(window, swirl, "How much should the ink curl?");
+
+    button(window, "About", 0, ID_ABOUT, [12, 276, 82, 28]);
+    button(
+        window,
+        "OK",
+        BS_DEFPUSHBUTTON as u32,
+        ID_OK,
+        [122, 276, 82, 28],
+    );
+    button(window, "Cancel", 0, ID_CANCEL, [210, 276, 82, 28]);
+
+    update_labels(window);
+    run_dialog(window);
+}
+
+/// Returns false when something could not be saved.
+fn save(dialog: HWND) -> bool {
+    let mut options = Options {
+        swirl: position(dialog, ID_SWIRL),
+        ..Options::load()
+    };
+    if let Some(quality) = QUALITIES.get(selection(dialog, ID_QUALITY)) {
+        options.quality = quality.name.to_string();
+    }
+    if let Some(name) = PALETTES.get(selection(dialog, ID_PALETTE)) {
+        options.colors = name.to_string();
+    }
+    if let Some(&(_, seconds)) = TURNS.get(selection(dialog, ID_TURN)) {
+        options.turn_seconds = seconds;
+    }
+    if let Err(error) = options.save() {
+        error_box_over(
+            dialog,
+            &format!("Failed to save the options!\nError: {error}"),
+        );
+        return false;
+    }
+    true
+}
+
+unsafe extern "system" fn settings_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        // SAFETY: These are the arguments Windows passed to the window procedure.
+        WM_NCDESTROY => return unsafe { dialog_gone(window, message, wparam, lparam) },
+        WM_HSCROLL => update_labels(window),
+        WM_COMMAND => match i32::from(wparam as u16) {
+            ID_OK => {
+                if save(window) {
+                    // SAFETY: A handle that is stale or null only makes the call fail.
+                    unsafe { DestroyWindow(window) };
+                }
+            }
+            // SAFETY: A handle that is stale or null only makes the call fail.
+            ID_CANCEL => unsafe {
+                DestroyWindow(window);
+            },
+            ID_PALETTE => update_labels(window),
+            ID_ABOUT => about::show(window),
+            _ => {}
+        },
+        // SAFETY: These are the arguments Windows passed to the window procedure.
+        _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+    0
+}

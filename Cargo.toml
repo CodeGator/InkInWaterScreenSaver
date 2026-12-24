@@ -1,0 +1,52 @@
+[package]
+name = "InkInWaterScreenSaver"
+version = "0.1.0"
+edition = "2024"
+# The oldest it is tested with: the pin in .github/workflows.
+rust-version = "1.100"
+description = "A screen saver for Windows: ink billowing and curling through dark water."
+license = "MIT"
+publish = false
+
+[dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+flate2 = "1"
+png = "0.18.1"
+pollster = "1.0.3"
+raw-window-handle = "0.6.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wgpu = { version = "31.0.1", default-features = false, features = ["dx12", "wgsl", "std"] }
+
+[dependencies.windows-sys]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+# The panic hook in main.rs reports the error, and nothing could carry on after one.
+panic = "abort"
+
+[build-dependencies]
+flate2 = "1"
+serde_json = "1"

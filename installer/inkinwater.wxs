@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The screen saver's Windows installer (WiX Toolset v5). Built by
+  tools/build-installer.ps1, which passes Version, Manufacturer, Screensaver
+  and License.
+
+  It installs into System32, which is where Windows looks for the screen
+  savers it lists. It does not change which one is chosen.
+
+  UpgradeCode must never change: it is how Windows recognises a newer version
+  as an upgrade of an installed one.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="InkInWaterScreenSaver"
+           Manufacturer="$(var.Manufacturer)"
+           Version="$(var.Version)"
+           UpgradeCode="9D4FF02B-BC91-4386-8629-29823AB3F767"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of InkInWaterScreenSaver is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+
+    <StandardDirectory Id="System64Folder">
+      <Component Id="ScreenSaver" Guid="7E215F57-4813-453B-BCF8-ED45292247AA">
+        <File Id="ScreenSaverFile" Source="$(var.Screensaver)" Name="InkInWaterScreenSaver.scr"
+              KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="InkInWaterScreenSaver">
+      <ComponentRef Id="ScreenSaver" />
+    </Feature>
+  </Package>
+</Wix>
