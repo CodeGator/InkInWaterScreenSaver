@@ -52,6 +52,9 @@ and is added to your Run key so that it starts when you sign in. Choosing "Off" 
 removes it, and so does uninstalling, for the person who uninstalls. Starting the screen saver this
 way does not lock the computer.
 
+Only one CodeGator screen saver runs at a time, so two hot corners on the same spot start just one.
+If Windows then starts its own screen saver, the one from the hot corner makes way for it.
+
 ## Battery
 
 With **Dim and slow down on battery**, the screen saver is dimmer and takes half as many steps,
@@ -67,6 +70,7 @@ quality.
 | `src/render.wgsl` | Drawing |
 | `src/gpu.rs` | The graphics device |
 | `src/saver.rs` | Windows, timer and input |
+| `src/solo.rs` | Keeps CodeGator screen savers from running on top of one another |
 | `src/hotspot.rs` | The hot corner watcher |
 | `src/host.rs` | Whether the computer is on its battery |
 | `src/settings.rs` | The Settings dialog |
