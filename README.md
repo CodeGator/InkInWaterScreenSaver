@@ -46,8 +46,7 @@ The installer is not code-signed, so Windows may warn before running it.
 | `/s` | Run full screen on every monitor |
 | `/p <handle>` | Draw in the preview box |
 | `/c` or none | Show the settings |
-| `/w` | Watch the hot corner |
-| `/x` | Remove the Run key entry, for the uninstaller |
+| `/x` or `/w` | Remove the Run key entry that older versions added |
 
 ## Where things are
 
@@ -59,7 +58,7 @@ The installer is not code-signed, so Windows may warn before running it.
 | `src/gpu.rs` | The graphics device |
 | `src/saver.rs` | Windows, timer and input |
 | `src/solo.rs` | Keeps CodeGator screen savers from running on top of one another |
-| `src/hotspot.rs` | The hot corner watcher |
+| `src/startup.rs` | Clears up after the hot corner of older versions |
 | `src/host.rs` | Whether the computer is on its battery |
 | `src/settings.rs` | The Settings dialog |
 | `src/options.rs` | Settings stored in the registry |
@@ -75,28 +74,9 @@ The installer is not code-signed, so Windows may warn before running it.
 | Colors | Take turns through the four sets, or keep to one |
 | Change colors every | How long each set stays, when they take turns |
 | Swirl | From 1, calm, to 5, lively |
-| Hot Corner | Resting the mouse here starts the screen saver |
-| Cold Corner | Resting the mouse here keeps Windows from starting it |
-| Corner Wait | How long the mouse rests before the hot corner acts |
-| Not while something is full screen | The hot corner waits during full screen programs and presentations |
 | Dim and slow down on battery | Dimmer, and half as much work, while unplugged |
 
 <img alt="The Settings window" src="docs/images/settings.png" width="304">
-
-## Hot corner
-
-Choose a corner in Settings and press OK. A small background process (`/w`) then watches the mouse,
-and is added to your Run key so that it starts when you sign in. Choosing "Off" for both corners
-removes it, and so does uninstalling, for the person who uninstalls. Starting the screen saver this
-way does not lock the computer.
-
-Only one CodeGator screen saver runs at a time, so two hot corners on the same spot start just one.
-If Windows then starts its own screen saver, the one from the hot corner makes way for it.
-
-- **Cold Corner** is a second corner. While the mouse rests there, Windows does not start the
-  screen saver, which is handy during a film or a presentation. It must differ from the hot corner.
-- **Not while something is full screen** keeps the hot corner from starting the screen saver
-  while a program is full screen, a presentation is on, or Windows is holding notifications back.
 
 ## Battery
 

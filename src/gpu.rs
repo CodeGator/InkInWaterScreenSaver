@@ -17,7 +17,7 @@ impl Gpu {
         descriptor.backends = wgpu::Backends::DX12;
         let instance = wgpu::Instance::new(descriptor);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference: wgpu::PowerPreference::LowPower,
             ..Default::default()
         }))
         .map_err(|e| format!("No usable graphics adapter: {e}"))?;

@@ -5,13 +5,13 @@ mod about;
 mod args;
 mod gpu;
 mod host;
-mod hotspot;
 mod ink;
 mod options;
 mod saver;
 mod settings;
 mod sim;
 mod solo;
+mod startup;
 mod win;
 
 #[cfg(test)]
@@ -55,9 +55,8 @@ fn main() {
                 saver::report(saver::run(&options, &turn));
             }
         }
-        Mode::Watch => hotspot::watch(),
         // No one to tell, and nothing should hold up an uninstall.
-        Mode::Forget => drop(hotspot::forget()),
+        Mode::Forget => drop(startup::forget()),
         Mode::Preview(parent) => saver::report(saver::preview(&options, parent as _)),
     }
 }
